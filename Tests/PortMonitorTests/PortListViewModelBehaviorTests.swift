@@ -141,8 +141,8 @@ struct PortListViewModelBehaviorTests {
     // MARK: - Force kill
 
     @Test
-    func offersForceKillAfterGenericKillFailure() async {
-        let killer = RecordingKiller(killError: KillError.killFailed("still running"))
+    func offersForceKillAfterVerifiedSurvival() async {
+        let killer = RecordingKiller(killError: KillError.stillRunning)
         let viewModel = makeViewModel(killer: killer, defaults: makeIsolatedDefaults())
         let port = PortInfo(port: 8080, processName: "server", pid: 303, protocolType: "TCP")
 
@@ -164,7 +164,7 @@ struct PortListViewModelBehaviorTests {
 
     @Test
     func forceKillUsesSIGKILLAndClearsFailureState() async {
-        let killer = RecordingKiller(killError: KillError.killFailed("still running"))
+        let killer = RecordingKiller(killError: KillError.stillRunning)
         let scanner = StubScanner()
         let viewModel = makeViewModel(scanner: scanner, killer: killer, defaults: makeIsolatedDefaults())
         let port = PortInfo(port: 8080, processName: "server", pid: 303, protocolType: "TCP")
@@ -178,9 +178,9 @@ struct PortListViewModelBehaviorTests {
     }
 
     @Test
-    func forceKillFailureKeepsFailureStateAndShowsMessage() async {
+    func forceKillFailureClearsEscalationAndShowsMessage() async {
         let killer = RecordingKiller(
-            killError: KillError.killFailed("still running"),
+            killError: KillError.stillRunning,
             forceKillError: KillError.killFailed("nope")
         )
         let viewModel = makeViewModel(killer: killer, defaults: makeIsolatedDefaults())
@@ -189,7 +189,7 @@ struct PortListViewModelBehaviorTests {
 
         await viewModel.forceKillFailedPort()
 
-        #expect(viewModel.failedKillPort == port)
+        #expect(viewModel.failedKillPort == nil)
         #expect(viewModel.errorMessage == "Failed to kill process: nope")
     }
 

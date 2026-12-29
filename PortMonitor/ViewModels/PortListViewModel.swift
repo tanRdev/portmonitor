@@ -86,7 +86,14 @@ final class PortListViewModel: ObservableObject {
                 self.isLoading = false
                 self.isRefreshing = false
                 self.isStale = false
-                self.errorMessage = nil
+                if let target = self.failedKillPort {
+                    if !ports.contains(target) {
+                        self.failedKillPort = nil
+                        self.errorMessage = nil
+                    }
+                } else {
+                    self.errorMessage = nil
+                }
                 self.lastUpdatedAt = Date()
             }
             .store(in: &cancellables)
@@ -130,6 +137,7 @@ final class PortListViewModel: ObservableObject {
 
     func dismissError() {
         errorMessage = nil
+        failedKillPort = nil
     }
 
     func killPort(_ port: PortInfo) async {
@@ -148,7 +156,7 @@ final class PortListViewModel: ObservableObject {
             return
         } catch {
             errorMessage = "Failed to kill process: \(error.localizedDescription)"
-            failedKillPort = port
+            failedKillPort = nil
             killingPortId = nil
             return
         }
@@ -166,6 +174,7 @@ final class PortListViewModel: ObservableObject {
 
         killingPortId = port.id
         errorMessage = nil
+        failedKillPort = nil
 
         do {
             try await killer.forceKill(port: port)
@@ -212,20 +221,15 @@ final class PortListViewModel: ObservableObject {
         terminateApp()
     }
 
-    /// Force Kill is the explicit escalation path: it is only offered after
-    /// a plain SIGTERM failed for an unknown reason. Policy refusals and
-    /// identity changes are never escalated automatically.
+    /// Escalation is only appropriate for the original, confirmed survivor.
     private func offersForceKill(for error: KillError) -> Bool {
-        switch error {
-        case .processNotFound, .permissionDenied, .processIdentityChanged, .policyRefused:
-            return false
-        case .killFailed:
-            return true
-        }
+        error == .stillRunning
     }
 
     private func message(for error: KillError) -> String {
         switch error {
+        case .stillRunning:
+            return "The process is still running after the signal."
         case .processNotFound:
             return "Process already terminated"
         case .permissionDenied:

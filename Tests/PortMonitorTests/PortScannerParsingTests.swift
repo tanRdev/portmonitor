@@ -10,6 +10,30 @@ struct PortScannerParsingTests {
     }
 
     @Test
+    func rowConfirmationCannotCarryOverToReplacement() {
+        let original = PortInfo(port: 3000, processName: "node", pid: 42, protocolType: "TCP", startMicros: 123)
+        var replacement = original
+        replacement.startMicros = 124
+        #expect(original.id != replacement.id)
+    }
+
+    @Test
+    @MainActor
+    func scannerBindsOldEnoughMatchingIdentityButNotReplacements() async throws {
+        let output = "p100\ncnode\nf12\nn*:3000\nTST=LISTEN"
+        let cases: [(UInt64, UInt64?)] = [(123, 123), (.max, nil)]
+        for (start, expected) in cases {
+            let probe = RecordingInspector(inspection: .identified(
+                ProcessIdentity(pid: 100, name: "node", uid: 501, startMicros: start)
+            ))
+            let scanner = PortScanner(commandRunner: StubCommandRunner(stdout: output), inspector: probe)
+            try await scanner.refresh()
+            #expect(scanner.ports.count == 1)
+            #expect(scanner.ports.first?.startMicros == expected)
+        }
+    }
+
+    @Test
     func lsofParserParsesListeningRecordsDeduplicatesAndSorts() {
         let output = """
         p25373

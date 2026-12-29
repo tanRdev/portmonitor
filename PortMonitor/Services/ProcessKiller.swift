@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 
 enum KillError: Error, Equatable, Sendable {
+    case stillRunning
     case processNotFound
     case permissionDenied
     /// The PID now belongs to a different process than the one from the scan
@@ -22,6 +23,7 @@ struct ProcessIdentity: Equatable, Sendable {
     let pid: Int32
     let name: String
     let uid: uid_t
+    let startMicros: UInt64
 }
 
 /// Result of probing a PID before signaling it.
@@ -42,9 +44,10 @@ protocol ProcessInspecting: Sendable {
 
 struct SystemProcessInspector: ProcessInspecting {
     func inspect(_ pid: Int) -> ProcessInspection {
+        guard let checkedPID = Int32(exactly: pid), checkedPID > 0 else { return .unverifiable }
         // kill(pid, 0) performs the existence/permission probe without
         // delivering a signal.
-        guard Darwin.kill(Int32(pid), 0) == 0 else {
+        guard Darwin.kill(checkedPID, 0) == 0 else {
             switch errno {
             case ESRCH: return .notFound
             case EPERM: return .notPermitted
@@ -63,7 +66,9 @@ struct SystemProcessInspector: ProcessInspecting {
             }
         }
 
-        return .identified(ProcessIdentity(pid: Int32(pid), name: name, uid: info.pbi_uid))
+        guard info.pbi_start_tvsec > 0, info.pbi_start_tvusec < 1_000_000 else { return .unverifiable }
+        let start = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec
+        return .identified(ProcessIdentity(pid: checkedPID, name: name, uid: info.pbi_uid, startMicros: start))
     }
 }
 
@@ -71,20 +76,40 @@ struct SystemProcessInspector: ProcessInspecting {
 /// than from localized stderr text.
 enum SignalOutcome: Equatable, Sendable {
     case delivered
+    case unverifiable
     case noSuchProcess
     case notPermitted
     case failed(errno: Int32)
 }
 
 protocol SignalSending: Sendable {
-    func send(_ signal: Int32, to pid: Int32) -> SignalOutcome
+    func send(_ signal: Int32, to expected: ProcessIdentity) -> SignalOutcome
 }
 
 struct DarwinSignalSender: SignalSending {
-    func send(_ signal: Int32, to pid: Int32) -> SignalOutcome {
-        guard Darwin.kill(pid, signal) != 0 else { return .delivered }
+    func send(_ signal: Int32, to expected: ProcessIdentity) -> SignalOutcome {
+        // kill(pid, signal) would reopen a PID-reuse race between verification
+        // and delivery. Use a kernel-issued token, never a PID-only fallback.
+        var task: mach_port_name_t = 0
+        guard task_name_for_pid(mach_task_self_, expected.pid, &task) == KERN_SUCCESS else {
+            return .unverifiable
+        }
+        defer { mach_port_deallocate(mach_task_self_, task) }
+        var token = audit_token_t()
+        let words = MemoryLayout<audit_token_t>.size / MemoryLayout<integer_t>.size
+        var count = mach_msg_type_number_t(words)
+        let result = withUnsafeMutablePointer(to: &token) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: words) {
+                task_info(task, task_flavor_t(TASK_AUDIT_TOKEN), $0, &count)
+            }
+        }
+        guard result == KERN_SUCCESS, count == mach_msg_type_number_t(words),
+              SystemProcessInspector().inspect(Int(expected.pid)) == .identified(expected)
+        else { return .unverifiable }
 
-        switch errno {
+        // libproc returns the error number directly, not -1 with errno.
+        switch proc_signal_with_audittoken(&token, signal) {
+        case 0: return .delivered
         case ESRCH: return .noSuchProcess
         case EPERM: return .notPermitted
         case let code: return .failed(errno: code)
@@ -97,13 +122,13 @@ enum KillTargetPolicy {
     /// Processes that must never be signaled from the app, even when they are
     /// owned by the current user (e.g. the per-user launchd or cfprefsd).
     static let protectedProcessNames: Set<String> = [
-        "launchd", "kernel_task", "WindowServer", "loginwindow",
+        "launchd", "kernel_task", "windowserver", "loginwindow",
         "logd", "opendirectoryd", "securityd", "cfprefsd", "distnoted",
     ]
 
     /// PIDs 0 (kernel_task) and 1 (launchd) are never valid targets.
     static func refusal(forPID pid: Int) -> KillError? {
-        guard pid > 1 else {
+        guard pid > 1, Int32(exactly: pid) != nil else {
             return .policyRefused("Refusing to signal core system process (PID \(pid)).")
         }
 
@@ -145,16 +170,19 @@ enum KillTargetPolicy {
 struct ProcessKiller: ProcessKilling, Sendable {
     private let inspector: any ProcessInspecting
     private let signalSender: any SignalSending
+    private let pollDelay: Duration
     private let currentUID: uid_t
 
     init(
         inspector: any ProcessInspecting = SystemProcessInspector(),
         signalSender: any SignalSending = DarwinSignalSender(),
-        currentUID: uid_t = geteuid()
+        currentUID: uid_t = geteuid(),
+        pollDelay: Duration = .milliseconds(100)
     ) {
         self.inspector = inspector
         self.signalSender = signalSender
         self.currentUID = currentUID
+        self.pollDelay = pollDelay
     }
 
     /// Sends SIGTERM only. There is deliberately no automatic SIGKILL
@@ -197,9 +225,30 @@ struct ProcessKiller: ProcessKilling, Sendable {
             throw refusal
         }
 
-        switch signalSender.send(signal, to: Int32(port.pid)) {
+        guard let start = port.startMicros, start == identity.startMicros, Int(identity.pid) == port.pid else {
+            throw KillError.policyRefused("The original process instance could not be confirmed. Refresh and try again.")
+        }
+        try Task.checkCancellation()
+
+        switch signalSender.send(signal, to: identity) {
         case .delivered:
-            return
+            // A delivered signal is not evidence of exit. Never signal again here.
+            for _ in 0..<10 {
+                try await Task.sleep(for: pollDelay)
+                switch inspector.inspect(port.pid) {
+                case .notFound: return
+                case let .identified(now):
+                    if now.startMicros != start { return } // Original instance exited.
+                    guard now == identity else {
+                        throw KillError.policyRefused("Process identity changed after signaling. Refresh to verify.")
+                    }
+                case .notPermitted, .unverifiable:
+                    throw KillError.policyRefused("Signal delivered; could not verify process exit.")
+                }
+            }
+            throw KillError.stillRunning
+        case .unverifiable:
+            throw KillError.policyRefused("The system could not confirm a safe signal target. Refresh and try again.")
         case .noSuchProcess:
             throw KillError.processNotFound
         case .notPermitted:

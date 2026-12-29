@@ -36,6 +36,7 @@ final class PortScanner: ObservableObject, PortScanning {
     private var updateInterval: TimeInterval
     private var isScanInFlight = false
     private let commandRunner: any CommandRunning
+    private let inspector: any ProcessInspecting
     private let parser: LsofOutputParser
     private let errorSubject = PassthroughSubject<PortScannerError, Never>()
 
@@ -50,10 +51,12 @@ final class PortScanner: ObservableObject, PortScanning {
     init(
         commandRunner: any CommandRunning = ProcessCommandRunner(),
         parser: LsofOutputParser = LsofOutputParser(),
+        inspector: any ProcessInspecting = SystemProcessInspector(),
         updateInterval: TimeInterval = 3.0
     ) {
         self.commandRunner = commandRunner
         self.parser = parser
+        self.inspector = inspector
         self.updateInterval = updateInterval
     }
 
@@ -85,6 +88,7 @@ final class PortScanner: ObservableObject, PortScanning {
     /// Runs lsof and parses its output off the main actor; only publishing
     /// the parsed ports hops back to the main actor.
     nonisolated func refresh() async throws {
+        let scanBegan = UInt64(Date().timeIntervalSince1970 * 1_000_000)
         let result = try await commandRunner.run(
             launchPath: "/usr/sbin/lsof",
             arguments: ["-nP", "-iTCP", "-sTCP:LISTEN", "-FpcnT"]
@@ -101,7 +105,20 @@ final class PortScanner: ObservableObject, PortScanning {
             throw PortScannerError.commandFailed(status: result.terminationStatus, message: result.stderr)
         }
 
-        await publishPorts(parser.parse(result.stdout))
+        var inspections: [Int: ProcessInspection] = [:]
+        let rows = parser.parse(result.stdout).map { row -> PortInfo in
+            let probe = inspections[row.pid] ?? inspector.inspect(row.pid)
+            inspections[row.pid] = probe
+            // Do not bind an lsof row to a replacement created during the scan.
+            guard case let .identified(identity) = probe,
+                  Int(identity.pid) == row.pid, identity.startMicros < scanBegan,
+                  KillTargetPolicy.normalized(identity.name) == KillTargetPolicy.normalized(row.processName)
+            else { return row }
+            var observed = row
+            observed.startMicros = identity.startMicros
+            return observed
+        }
+        await publishPorts(rows)
     }
 
     @MainActor

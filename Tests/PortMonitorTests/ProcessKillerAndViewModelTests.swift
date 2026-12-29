@@ -95,7 +95,7 @@ struct ProcessKillerAndViewModelTests {
         struct UnexpectedRefreshError: Error {}
 
         let scanner = StubScanner(untypedRefreshError: UnexpectedRefreshError())
-        let killer = RecordingKiller(killError: KillError.killFailed("boom"))
+        let killer = RecordingKiller(killError: KillError.stillRunning)
         let viewModel = PortListViewModel(scanner: scanner, killer: killer, terminateApp: {})
         let port = PortInfo(port: 5173, processName: "vite", pid: 202, protocolType: "TCP")
 
@@ -146,7 +146,7 @@ struct ProcessKillerAndViewModelTests {
     }
 
     @Test
-    func viewModelOffersExplicitForceKillAfterGenericKillFailure() async {
+    func viewModelWithholdsForceKillAfterGenericKillFailure() async {
         let scanner = StubScanner()
         let killer = SpyKiller(error: KillError.killFailed("Input/output error"))
         let viewModel = PortListViewModel(scanner: scanner, killer: killer, terminateApp: {})
@@ -154,7 +154,7 @@ struct ProcessKillerAndViewModelTests {
 
         await viewModel.killPort(port)
 
-        #expect(viewModel.failedKillPort == port)
+        #expect(viewModel.failedKillPort == nil)
     }
 
     @Test

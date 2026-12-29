@@ -41,6 +41,8 @@ struct PortRowView: View {
                     StoppingBadge()
                 } else {
                     KillButton(port: port, isArmed: $isKillArmed, action: onKill)
+                        .disabled(port.startMicros == nil)
+                        .help(port.startMicros == nil ? "Process identity unavailable; refresh to try again." : "Terminate process")
                 }
             }
             .opacity(isKilling || isHovered || isKillArmed ? 1 : 0)
