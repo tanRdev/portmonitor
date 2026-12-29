@@ -242,6 +242,23 @@ struct ProcessKillerPolicyTests {
         #expect(sender.sent.isEmpty)
     }
 
+    // Real Darwin adapter: only signal a newly spawned, bounded-lifetime fixture.
+    @Test
+    func exitsOnlyOwnedSleepFixtureUsingInstanceBoundSignal() async throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        child.arguments = ["4"]
+        try child.run()
+        defer { child.waitUntilExit() }
+        let identity = try #require(SystemProcessInspector().inspect(Int(child.processIdentifier)).identified)
+        let row = PortInfo(port: 0, processName: identity.name, pid: Int(identity.pid),
+                           protocolType: "TEST", startMicros: identity.startMicros)
+        try await ProcessKiller().kill(port: row)
+        child.waitUntilExit()
+        #expect(child.terminationReason == .uncaughtSignal)
+        #expect(child.terminationStatus == SIGTERM)
+    }
+
     // MARK: - Live SystemProcessInspector
 
     @Test

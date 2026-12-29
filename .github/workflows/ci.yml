@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - main
+      - dot/portmonitor-safe-termination
   pull_request:
     branches:
       - main

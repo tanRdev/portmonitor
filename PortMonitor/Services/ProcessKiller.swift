@@ -60,6 +60,9 @@ struct SystemProcessInspector: ProcessInspecting {
         let size = proc_pidinfo(Int32(pid), PROC_PIDTBSDINFO, 0, &info, expectedSize)
         guard size == expectedSize else { return .unverifiable }
 
+        // A zombie has already exited, even if its parent has not reaped the PID.
+        guard info.pbi_status != UInt32(SZOMB) else { return .notFound }
+
         let name = withUnsafePointer(to: info.pbi_comm) { pointer in
             pointer.withMemoryRebound(to: CChar.self, capacity: Int(MAXCOMLEN) + 1) {
                 String(cString: $0)
