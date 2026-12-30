@@ -80,19 +80,6 @@ cat > "$BUILD_DIR/$APP_NAME.app/Contents/Info.plist" << EOF
 </plist>
 EOF
 
-# Create entitlements file for ad-hoc signing
-ENTITLEMENTS_PATH="$BUILD_DIR/entitlements.plist"
-cat > "$ENTITLEMENTS_PATH" << 'EOF'
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>com.apple.security.get-task-allow</key>
-    <true/>
-</dict>
-</plist>
-EOF
-
 # Convert app icon (PNG -> icns)
 ICONSET_DIR="$BUILD_DIR/AppIcon.iconset"
 mkdir -p "$ICONSET_DIR"
@@ -126,14 +113,9 @@ elif [ -f "assets/AppIcon.icns" ]; then
     echo "  AppIcon.icns: installed"
 fi
 
-# Code sign (ad-hoc for local builds)
-# Must run AFTER all bundle contents are final — any file written into the
-# bundle after signing breaks the seal and launchd will kill the app on open.
-codesign --force --sign - \
-    --entitlements "$ENTITLEMENTS_PATH" \
-    "$BUILD_DIR/$APP_NAME.app/Contents/MacOS/$APP_NAME" 2>/dev/null || true
-
-codesign --force --sign - "$BUILD_DIR/$APP_NAME.app" 2>/dev/null || true
+# Sign once with all bundle resources in place. An unsealed app is not a
+# successful build, even when the executable and DMG can still be produced.
+./scripts/sign-app.sh "$BUILD_DIR/$APP_NAME.app"
 
 echo ""
 echo "✅ Built: $BUILD_DIR/$APP_NAME.app"

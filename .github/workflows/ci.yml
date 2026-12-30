@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - dot/portmonitor-safe-termination
+      - dot/portmonitor-package-verification
   pull_request:
     branches:
       - main
@@ -35,6 +36,12 @@ jobs:
       - name: Build app bundle
         run: ./scripts/build.sh
 
+      - name: Exercise the real menu-bar panel
+        run: swift scripts/smoke-panel.swift build/PortMonitor.app
+
+      - name: Archive the app bundle without stripping its wrapper
+        run: ditto -c -k --keepParent build/PortMonitor.app build/PortMonitor-app.zip
+
       - name: Build DMG
         run: ./scripts/create-dmg.sh
 
@@ -42,7 +49,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: PortMonitor-app
-          path: build/PortMonitor.app
+          path: build/PortMonitor-app.zip
           retention-days: 14
 
       - name: Upload DMG as workflow artifact
