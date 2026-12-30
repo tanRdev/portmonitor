@@ -45,6 +45,18 @@ jobs:
       - name: Build DMG
         run: ./scripts/create-dmg.sh
 
+      - name: Check the app inside the distributable DMG
+        shell: bash
+        run: |
+          set -euo pipefail
+          mountpoint="$(mktemp -d)"
+          hdiutil verify build/PortMonitor.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" build/PortMonitor.dmg
+          trap 'hdiutil detach "$mountpoint"; rmdir "$mountpoint"' EXIT
+          app="$mountpoint/PortMonitor.app"
+          codesign --verify --deep --strict --all-architectures "$app"
+          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/PortMonitor"
+
       - name: Upload app bundle as workflow artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

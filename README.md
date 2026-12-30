@@ -33,7 +33,7 @@ Port Monitor is for the familiar "what is using this port?" moment. Click the me
 > Port Monitor currently targets macOS 26 or later.
 
 > [!IMPORTANT]
-> Release builds are convenience builds for now. The app is ad-hoc signed, not Developer ID signed or notarized, so macOS Gatekeeper may warn on first launch. If that happens, open the app from Finder with **Open**, or build it locally.
+> The original v1.0.0 download is unsigned and not notarized. Current source builds use an ad-hoc signature for bundle integrity, not a Developer ID signature or notarization. macOS Gatekeeper may warn on first launch. If that happens, open the app from Finder with **Open**, or build it locally.
 
 ## Build from source
 
