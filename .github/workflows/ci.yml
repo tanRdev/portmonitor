@@ -17,7 +17,8 @@ concurrency:
 
 jobs:
   build-and-package:
-    runs-on: macos-26
+    # Standard public macOS 26 Intel runner; packaging still verifies BOTH slices.
+    runs-on: macos-26-intel
     permissions:
       contents: read
 
@@ -55,7 +56,7 @@ jobs:
           trap 'hdiutil detach "$mountpoint"; rmdir "$mountpoint"' EXIT
           app="$mountpoint/PortMonitor.app"
           codesign --verify --deep --strict --all-architectures "$app"
-          lipo -verify_arch arm64 x86_64 "$app/Contents/MacOS/PortMonitor"
+          lipo "$app/Contents/MacOS/PortMonitor" -verify_arch arm64 x86_64
 
       - name: Upload app bundle as workflow artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
