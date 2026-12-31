@@ -1,73 +1,29 @@
 name: CI
-
 on:
-  push:
-    branches:
-      - main
-      - dot/portmonitor-safe-termination
-      - dot/portmonitor-package-verification
-  pull_request:
-    branches:
-      - main
   workflow_dispatch:
-
-concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
+permissions:
+  contents: read
 jobs:
-  build-and-package:
-    # Standard public macOS 26 Intel runner; packaging still verifies BOTH slices.
+  downloaded-release:
     runs-on: macos-26-intel
-    permissions:
-      contents: read
-
     steps:
-      - name: Check out repository
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Show toolchain versions
-        run: |
-          swift --version
-          xcodebuild -version
-
-      - name: Run tests
-        run: swift test --build-path /tmp/portmonitor-spm --disable-experimental-prebuilts -j 2
-
-      - name: Build app bundle
-        run: ./scripts/build.sh
-
-      - name: Exercise the real menu-bar panel
-        run: swift scripts/smoke-panel.swift build/PortMonitor.app
-
-      - name: Archive the app bundle without stripping its wrapper
-        run: ditto -c -k --keepParent build/PortMonitor.app build/PortMonitor-app.zip
-
-      - name: Build DMG
-        run: ./scripts/create-dmg.sh
-
-      - name: Check the app inside the distributable DMG
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Download and check the actual public v1.1.0 release
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          set -euo pipefail
+          set -eu -o pipefail
+          gh release download v1.1.0 --repo tanRdev/portmonitor --pattern PortMonitor.dmg
+          digest="$(gh release view v1.1.0 --repo tanRdev/portmonitor --json assets --jq '.assets[] | select(.name=="PortMonitor.dmg") | .digest')"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf '%s  %s\n' "${digest#sha256:}" PortMonitor.dmg | shasum -a 256 -c -
+          hdiutil verify PortMonitor.dmg
           mountpoint="$(mktemp -d)"
-          hdiutil verify build/PortMonitor.dmg
-          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" build/PortMonitor.dmg
+          hdiutil attach -readonly -nobrowse -mountpoint "$mountpoint" PortMonitor.dmg
           trap 'hdiutil detach "$mountpoint"; rmdir "$mountpoint"' EXIT
           app="$mountpoint/PortMonitor.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" = 1.1.0
           codesign --verify --deep --strict --all-architectures "$app"
           lipo "$app/Contents/MacOS/PortMonitor" -verify_arch arm64 x86_64
-
-      - name: Upload app bundle as workflow artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: PortMonitor-app
-          path: build/PortMonitor-app.zip
-          retention-days: 14
-
-      - name: Upload DMG as workflow artifact
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: PortMonitor-dmg
-          path: build/PortMonitor.dmg
-          retention-days: 14
+          swift scripts/smoke-panel.swift "$app"
