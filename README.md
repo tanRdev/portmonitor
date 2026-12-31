@@ -33,7 +33,7 @@ Port Monitor is for the familiar "what is using this port?" moment. Click the me
 > Port Monitor currently targets macOS 26 or later.
 
 > [!IMPORTANT]
-> The original v1.0.0 download is unsigned and not notarized. Current source builds use an ad-hoc signature for bundle integrity, not a Developer ID signature or notarization. macOS Gatekeeper may warn on first launch. If that happens, open the app from Finder with **Open**, or build it locally.
+> The original v1.0.0 download is unsigned and not notarized. Current source builds use an ad-hoc signature for bundle integrity, not a Developer ID signature or notarization. Compare the DMG’s SHA-256 with the checksum on the release page. If macOS blocks the first launch and you trust this verified download, try opening it once, then go to **System Settings → Privacy & Security → Open Anyway** for Port Monitor. This creates an exception for this app only. Stop if macOS reports malware or damage, or if the checksum differs. See [Apple’s per-app instructions](https://support.apple.com/guide/mac-help/mh40617/mac), or build from source.
 
 ## Build from source
 
